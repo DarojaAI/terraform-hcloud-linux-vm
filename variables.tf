@@ -191,3 +191,14 @@ variable "first_boot_extra_script" {
     error_message = "first_boot_extra_script must not contain the heredoc delimiter FIRST_BOOT_EXTRA_EMBEDDED_EOF."
   }
 }
+
+variable "module_ref" {
+  description = "The git ref (40-char commit sha or vX.Y.Z tag) the caller pins this module at, e.g. the ?ref= in its source. First boot downloads scripts/host-hygiene.sh, scripts/git-pin.sh and the fail2ban fallback list from that ref and verifies each against the sha256 of this module's own copy. Required: they are too large to embed in user_data (Hetzner limit 32768 bytes)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.module_ref == "" || can(regex("^([0-9a-f]{40}|v[0-9]+\\.[0-9]+\\.[0-9]+)$", var.module_ref))
+    error_message = "module_ref must be a 40-character commit sha or a vX.Y.Z tag."
+  }
+}
