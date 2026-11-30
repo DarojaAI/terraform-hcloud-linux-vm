@@ -14,7 +14,8 @@ mock_provider "hcloud" {
 variables {
   hcloud_token        = "mock-token"
   server_name         = "test-vm"
-  firewall_target_env = "prod" # keep the Paperclip firewall out of these tests
+  firewall_target_env = "prod"                                     # keep the Paperclip firewall out of these tests
+  module_ref          = "0123456789abcdef0123456789abcdef01234567" # first-boot fetch ref (precondition)
 }
 
 run "firewall_off_by_default" {

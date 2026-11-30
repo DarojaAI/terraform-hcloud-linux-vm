@@ -28,33 +28,22 @@ resource "hcloud_server" "main" {
   # only runs at first boot), so it is in `ignore_changes` below: changing a
   # hygiene knob must never recreate a live server. Existing VMs are brought
   # up to date with `sudo bash scripts/bootstrap-hygiene.sh --apply` (README).
-  user_data = templatefile("${path.module}/scripts/first-boot.sh", {
-    git_pin_script                   = file("${path.module}/scripts/git-pin.sh")
-    hygiene_script                   = file("${path.module}/scripts/host-hygiene.sh")
-    hygiene_journald_max_use         = var.journald_max_use
-    hygiene_docker_prune             = tostring(var.enable_docker_prune)
-    hygiene_docker_prune_until       = var.docker_prune_until
-    hygiene_packages                 = join(" ", var.hygiene_packages)
-    hygiene_unattended_upgrades      = tostring(var.enable_unattended_upgrades)
-    hygiene_disk_alert_pct           = tostring(var.disk_alert_pct)
-    hygiene_disk_webhook_url         = var.disk_alert_webhook_url
-    hygiene_sshd_max_startups        = var.sshd_max_startups
-    hygiene_sshd_max_sessions        = tostring(var.sshd_max_sessions)
-    hygiene_sshd_keepalive_interval  = tostring(var.sshd_keepalive_interval)
-    hygiene_sshd_keepalive_count     = tostring(var.sshd_keepalive_count)
-    hygiene_sshd_persource_penalties = var.sshd_persource_penalties
-    hygiene_fail2ban_ignoreip        = var.fail2ban_ignoreip
-    hygiene_fail2ban_refresh         = tostring(var.fail2ban_refresh)
-    fail2ban_cidrs_file              = file("${path.module}/etc/fail2ban/github-actions-cidrs.txt")
-    hygiene_sysctl_forwarding        = tostring(var.sysctl_forwarding)
-    first_boot_extra_script          = var.first_boot_extra_script
-    first_boot_extra_script_present  = var.first_boot_extra_script != "" ? "1" : ""
-  })
+  user_data = templatefile("${path.module}/scripts/first-boot.sh", local.first_boot_vars)
 
   labels = var.labels
 
   lifecycle {
     prevent_destroy = true
+
+    # Hetzner refuses user_data over 32768 bytes; checked at plan, not at the API.
+    precondition {
+      condition     = length(templatefile("${path.module}/scripts/first-boot.sh", local.first_boot_vars)) <= 32768
+      error_message = "first-boot user_data exceeds Hetzner's 32768-byte limit; shrink first_boot_extra_script (the module fetches its own engines)."
+    }
+    precondition {
+      condition     = var.module_ref != ""
+      error_message = "Set module_ref to the git ref (commit sha or vX.Y.Z tag) this module is pinned at: first boot downloads its engines from that ref."
+    }
 
     # Creation-time-only attributes. Servers that were OS-upgraded in place
     # (do-release-upgrade 22.04 -> 24.04 -> 26.04) keep their original image
@@ -135,4 +124,31 @@ resource "hcloud_firewall_attachment" "paperclip_test_vm" {
   firewall_id = hcloud_firewall.paperclip_test_vm[0].id
   server_ids  = [hcloud_server.main.id]
   depends_on  = [hcloud_firewall.paperclip_test_vm]
+}
+
+locals {
+  # Template inputs of scripts/first-boot.sh (shared by user_data and its size precondition).
+  first_boot_vars = {
+    module_ref                       = var.module_ref
+    git_pin_sha256                   = filesha256("${path.module}/scripts/git-pin.sh")
+    hygiene_sha256                   = filesha256("${path.module}/scripts/host-hygiene.sh")
+    hygiene_journald_max_use         = var.journald_max_use
+    hygiene_docker_prune             = tostring(var.enable_docker_prune)
+    hygiene_docker_prune_until       = var.docker_prune_until
+    hygiene_packages                 = join(" ", var.hygiene_packages)
+    hygiene_unattended_upgrades      = tostring(var.enable_unattended_upgrades)
+    hygiene_disk_alert_pct           = tostring(var.disk_alert_pct)
+    hygiene_disk_webhook_url         = var.disk_alert_webhook_url
+    hygiene_sshd_max_startups        = var.sshd_max_startups
+    hygiene_sshd_max_sessions        = tostring(var.sshd_max_sessions)
+    hygiene_sshd_keepalive_interval  = tostring(var.sshd_keepalive_interval)
+    hygiene_sshd_keepalive_count     = tostring(var.sshd_keepalive_count)
+    hygiene_sshd_persource_penalties = var.sshd_persource_penalties
+    hygiene_fail2ban_ignoreip        = var.fail2ban_ignoreip
+    hygiene_fail2ban_refresh         = tostring(var.fail2ban_refresh)
+    fail2ban_cidrs_sha256            = filesha256("${path.module}/etc/fail2ban/github-actions-cidrs.txt")
+    hygiene_sysctl_forwarding        = tostring(var.sysctl_forwarding)
+    first_boot_extra_script          = var.first_boot_extra_script
+    first_boot_extra_script_present  = var.first_boot_extra_script != "" ? "1" : ""
+  }
 }

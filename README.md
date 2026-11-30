@@ -90,6 +90,7 @@ Create a file called `main.tf` in your project directory:
 module "vm" {
   source = "git::https://github.com/DarojaAI/terraform-hcloud-linux-vm.git?ref=v1.3.0"
 
+  module_ref   = "v1.3.0" # same ref as ?ref= above (required)
   hcloud_token = var.hcloud_token
   server_name  = "my-server"
   location     = "fsn1"
@@ -188,6 +189,7 @@ Provider is configured automatically by this module. You only need to pass `hclo
 | Name | Description | Type | Default | Required |
 |---|---|---|---|---|
 | `hcloud_token` | Hetzner API token. Create one at [console.hetzner.cloud](https://console.hetzner.cloud/) under Access → API Tokens | `string` | — | Yes |
+| `module_ref` | Git ref (40-char commit sha or `vX.Y.Z` tag) this module is pinned at; set it to the same value as the caller's `?ref=`. First boot downloads `host-hygiene.sh`, `git-pin.sh` and the fail2ban fallback list from that ref and verifies each against the sha256 of the module's own copy | `string` | `""` | Yes |
 | `server_name` | Server name. Must be unique in your Hetzner project. Used as the hostname and visible in the Hetzner console | `string` | — | Yes |
 | `server_type` | Hetzner server type. See [hetzner.com/cloud/pricing](https://www.hetzner.com/cloud/pricing) | `string` | `"cpx41"` | No |
 | `location` | Datacenter location. Options: `fsn1`, `nbg1`, `hel1`, `ash` | `string` | `"fsn1"` | No |
@@ -226,6 +228,10 @@ Provider is configured automatically by this module. You only need to pass `hclo
 | `cax41` | 4 | 16 GB | 80 GB | ~$18.89/mo |
 
 *Prices are approximate. Check [hetzner.com/cloud/pricing](https://www.hetzner.com/cloud/pricing) for current rates.*
+
+#### First-boot fetch and the user_data limit
+
+Hetzner limits server `user_data` to 32768 bytes, so large files are not embedded. First boot downloads them from `https://raw.githubusercontent.com/DarojaAI/terraform-hcloud-linux-vm/<module_ref>/...` and aborts if a file does not match the sha256 of the module's own copy. The VM therefore needs **outbound HTTPS to raw.githubusercontent.com** at first boot. Plan fails if `module_ref` is empty or the rendered `user_data` exceeds 32768 bytes.
 
 ### Outputs
 
