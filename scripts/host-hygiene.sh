@@ -588,8 +588,10 @@ sshd_limits_dropin() {
 	# means "leave the distro policy alone" and renders no line at all. The
 	# default lives here, not only in the main flow, so the render (and the
 	# --check comparison built from it) is a pure function of the env.
+	# HYGIENE_SSHD_PSP_SUPPORTED=0 (set by the apply path when the installed
+	# sshd rejects the keyword, i.e. OpenSSH < 9.8) suppresses the line.
 	psp_directive="${HYGIENE_SSHD_PERSOURCE_PENALTIES-noauth:0}"
-	if [ -n "$psp_directive" ]; then
+	if [ -n "$psp_directive" ] && [ "${HYGIENE_SSHD_PSP_SUPPORTED:-1}" = 1 ]; then
 		printf 'PerSourcePenalties %s\n' "$psp_directive"
 	fi
 }
@@ -691,6 +693,49 @@ else
 		fi
 		info "DRY RUN: would run: sshd -t; systemctl reload ssh (fallback: sshd); then assert 'sshd -T | grep -i ^maxstartups' == $HYGIENE_SSHD_MAX_STARTUPS"
 	else
+		PSP_ACTIVE=0
+		[ -z "$HYGIENE_SSHD_PERSOURCE_PENALTIES" ] || PSP_ACTIVE=1
+		SSH_PREV=""
+		if [ "$MODE" = check ]; then
+			# --check never calls sshd, so it cannot probe support. If the live
+			# drop-in exists without a PerSourcePenalties line, an earlier apply
+			# skipped it as unsupported: render the same way (no false drift).
+			if [ "$PSP_ACTIVE" = 1 ] && [ -f "$LIVE_ROOT$SSH_DROP_IN" ] && ! grep -qi '^[[:space:]]*persourcepenalties' "$LIVE_ROOT$SSH_DROP_IN"; then
+				HYGIENE_SSHD_PSP_SUPPORTED=0
+			fi
+		else
+			# Capability probe, BEFORE anything is installed: validate the full
+			# candidate with the installed sshd. PerSourcePenalties exists only
+			# in OpenSSH >= 9.8 (Ubuntu 24.04 ships 9.6); an unknown keyword
+			# makes `sshd -t` exit 1, and a bad drop-in left in place would
+			# break every later sshd restart. The probe config is the candidate
+			# first (sshd keeps the first value) then the main sshd_config with
+			# its Include lines dropped, so a stale bad drop-in already on disk
+			# cannot fail the probe — the install below replaces it.
+			sshd_candidate_check() {
+				local cand base probe rc
+				cand=$(mktemp) && probe=$(mktemp) || return 1
+				sshd_limits_dropin > "$cand"
+				base="$LIVE_ROOT/etc/ssh/sshd_config"
+				{ cat "$cand"; if [ -f "$base" ]; then grep -vi '^[[:space:]]*include[[:space:]]' "$base" || true; fi; } > "$probe"
+				SSHD_PROBE_ERR=$(sshd -t -f "$probe" 2>&1) && rc=0 || rc=$?
+				rm -f "$cand" "$probe"
+				return "$rc"
+			}
+			if [ "$PSP_ACTIVE" = 1 ] && ! sshd_candidate_check; then
+				warn "sshd bounds: PerSourcePenalties is not supported by this sshd (OpenSSH < 9.8?) — skipping it; other bounds unchanged. sshd said: $SSHD_PROBE_ERR"
+				HYGIENE_SSHD_PSP_SUPPORTED=0
+				PSP_ACTIVE=0
+			fi
+			if ! sshd_candidate_check; then
+				error "sshd bounds: candidate $SSH_DROP_IN fails 'sshd -t'; NOT installing it: $SSHD_PROBE_ERR"
+				exit 1
+			fi
+			if [ -f "$LIVE_ROOT$SSH_DROP_IN" ]; then
+				SSH_PREV=$(mktemp)
+				cp -p "$LIVE_ROOT$SSH_DROP_IN" "$SSH_PREV"
+			fi
+		fi
 		hygiene_install "$SSH_DROP_IN" sshd_limits_dropin 0644
 		if [ "$MODE" = apply ]; then
 			# Explicit idempotent mode re-assert on the live file: the generic
@@ -710,7 +755,17 @@ else
 
 			# Fail loud, restore nothing silently: validate the config, reload
 			# sshd, then assert the effective value sshd actually reads.
-			sshd -t
+			if ! SSHD_T_OUT=$(sshd -t 2>&1); then
+				# Never leave an invalid drop-in installed (lockout on restart).
+				if [ -n "$SSH_PREV" ]; then
+					mv -f "$SSH_PREV" "$LIVE_ROOT$SSH_DROP_IN"
+				else
+					rm -f "$LIVE_ROOT$SSH_DROP_IN"
+				fi
+				error "sshd -t failed after installing $SSH_DROP_IN (previous state restored): $SSHD_T_OUT"
+				exit 1
+			fi
+			[ -z "$SSH_PREV" ] || rm -f "$SSH_PREV"
 			if ! systemctl reload ssh 2>/dev/null; then
 				systemctl reload sshd
 			fi
@@ -730,13 +785,15 @@ else
 			# tuple always shows every keyword, and unit-form durations are
 			# canonicalized. Assert instead that every configured keyword is
 			# honored in the effective tuple.
-			if [ -n "$HYGIENE_SSHD_PERSOURCE_PENALTIES" ]; then
+			if [ "$PSP_ACTIVE" = 1 ]; then
 				EFFECTIVE_PSP=$(sshd -T | sed -nE 's/^persourcepenalties[[:space:]]+//ip')
 				if [ -z "$EFFECTIVE_PSP" ] || ! psp_tuple_matches "$HYGIENE_SSHD_PERSOURCE_PENALTIES" "$EFFECTIVE_PSP"; then
 					error "sshd bounds assertion FAILED: sshd -T reports PerSourcePenalties as '${EFFECTIVE_PSP:-<no persourcepenalties line>}', configured '$HYGIENE_SSHD_PERSOURCE_PENALTIES' not honored ($SSH_DROP_IN)"
 					exit 1
 				fi
 				info "sshd bounds verified: sshd -T reports PerSourcePenalties honoring '$HYGIENE_SSHD_PERSOURCE_PENALTIES'"
+			elif [ -n "$HYGIENE_SSHD_PERSOURCE_PENALTIES" ]; then
+				info "sshd bounds: PerSourcePenalties skipped (unsupported by this sshd) — no assertion"
 			else
 				info "sshd bounds: PerSourcePenalties left at the distro default — effective (sshd -T): $(sshd -T | sed -nE 's/^persourcepenalties[[:space:]]+//ip')"
 			fi
