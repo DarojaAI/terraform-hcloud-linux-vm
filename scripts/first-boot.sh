@@ -106,4 +106,8 @@ FIRST_BOOT_EXTRA_EMBEDDED_EOF
     mv -f "$EXTRA.tmp" "$EXTRA"
     __log "running caller first-boot script ($EXTRA)"
     bash "$EXTRA"
+    # Converge hygiene again: the caller may have installed what an item
+    # gates on (docker for the docker-prune timer). Same exported knobs.
+    __log "re-running host-hygiene engine after the caller's steps"
+    bash "$HYGIENE_ENGINE"
 fi
