@@ -215,6 +215,8 @@ Provider is configured automatically by this module. You only need to pass `hclo
 | `first_boot_extra_script` | Bash script run as root at the end of first boot, after host hygiene; if it fails, first boot exits non-zero. New servers only (`user_data` is ignored after creation). Must be idempotent: re-running `/opt/first-boot.sh` re-runs it. Never inline secrets: `user_data` is stored in plain text in Terraform state, readable through the Hetzner API and the metadata service, and left on disk; have the script fetch them | `string` | `""` | No |
 | `create_firewall`, `firewall_target_env` | Linux-desktop-seed's Paperclip test firewall (TCP 80/443 from anywhere, only when `firewall_target_env = "test"`). Set `create_firewall = false` unless you want it; it will move out of this module in the next major release | `bool`, `string` | `true`, `"test"` | No |
 | `sysctl_forwarding` | Write the forwarding drop-in `90-host-hygiene-forwarding.conf` (`net.ipv4.ip_forward=1`, `net.ipv6.conf.all.forwarding=1`), apply it, and assert the effective values from `/proc/sys`; `false` stops managing forwarding | `bool` | `true` | No |
+| `enable_backups` | Turn on Hetzner's automatic daily server backups (paid add-on). See [Backups and protection](#backups-and-protection) | `bool` | `false` | No |
+| `enable_protection` | Turn on delete and rebuild protection for the server. See [Backups and protection](#backups-and-protection) | `bool` | `false` | No |
 
 #### Server Type Reference
 
@@ -281,6 +283,28 @@ This separates state from the module. State files contain sensitive data — use
 - Use remote backend with encryption (S3, Terraform Cloud)
 - Never commit `.tfstate` files to version control
 - Rotate tokens periodically via Hetzner console
+
+### Backups and protection
+
+Both options are off by default.
+
+**`enable_backups`** turns on Hetzner's automatic server backups: a daily copy of the server's disk, with seven slots per server, where a new backup replaces the oldest once all seven are used. Attached volumes are not included.
+
+- It's a paid add-on, priced per server. Check the current price on Hetzner's [cloud pricing page](https://www.hetzner.com/cloud) before you turn it on.
+- The disk is copied while the server runs, so treat a backup as crash-consistent. Databases recover the way they would after a power cut.
+- Backups live in the same Hetzner project as the server, so anyone holding that project's API token can reach them. This is a stopgap against losing a disk, not a replacement for an off-site backup in a separate account or project.
+
+**`enable_protection`** turns on delete protection and rebuild protection together, because the Hetzner API requires them to match. While it's on, any attempt to delete or rebuild the server fails, in Terraform and through the API.
+
+To replace or remove a protected server on purpose, first set `enable_protection = false` and apply, then make the change. The module also sets `prevent_destroy`, which stops Terraform destroying the server whatever this option says. Protection adds the same guard for changes made outside Terraform, such as the console or another API client.
+
+```hcl
+module "linux_desktop" {
+  # ...
+  enable_backups    = true
+  enable_protection = true
+}
+```
 
 ### SSH Access
 - Prefer `hetzner_ssh_key_name` or `ssh_keys` over `ssh_public_key` where possible
