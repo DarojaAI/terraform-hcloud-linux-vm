@@ -188,3 +188,103 @@ assert_dry_run_writes_nothing() {
 	echo "$output" | grep -qiE 'distro default|no line'
 	[ ! -e /etc/ssh/sshd_config.d/09-sshd-limits.conf.tmp ]
 }
+
+# ── apply-path capability gate for PerSourcePenalties (OpenSSH >= 9.8 only) ──
+# Runs the real engine under HYGIENE_ROOT with sshd/systemctl/apt-get/sysctl
+# stubbed on PATH. The stub sshd mimics real sshd: `-t -f FILE` exits 1 with
+# "Bad configuration option" when FILE has a keyword the "version" lacks.
+setup_apply() {
+	export HYGIENE_ROOT="$BATS_TEST_TMPDIR/live"
+	export HYGIENE_PROC_ROOT="$HYGIENE_ROOT"
+	mkdir -p "$HYGIENE_ROOT/etc/ssh/sshd_config.d"
+	export HYGIENE_JOURNALD_MAX_USE=1G HYGIENE_DOCKER_PRUNE=false \
+		HYGIENE_UNATTENDED_UPGRADES=true HYGIENE_DISK_ALERT_PCT=85 \
+		HYGIENE_DISK_WEBHOOK_URL= HYGIENE_SYSCTL_FORWARDING=true
+	STUB="$BATS_TEST_TMPDIR/stubs"
+	mkdir -p "$STUB"
+	for b in systemctl apt-get; do
+		printf '#!/bin/bash\nexit 0\n' > "$STUB/$b"
+		chmod +x "$STUB/$b"
+	done
+	cat > "$STUB/sysctl" <<'S'
+#!/bin/bash
+mkdir -p "$HYGIENE_PROC_ROOT/proc/sys/net/ipv4" "$HYGIENE_PROC_ROOT/proc/sys/net/ipv6/conf/all"
+printf '1\n' > "$HYGIENE_PROC_ROOT/proc/sys/net/ipv4/ip_forward"
+printf '1\n' > "$HYGIENE_PROC_ROOT/proc/sys/net/ipv6/conf/all/forwarding"
+exit 0
+S
+	chmod +x "$STUB/sysctl"
+	cat > "$STUB/sshd" <<'S'
+#!/bin/bash
+# SSHD_OLD=1 models OpenSSH < 9.8 (no PerSourcePenalties).
+case "$1" in
+-t)
+	f=""
+	[ "$2" = "-f" ] && f="$3"
+	[ -n "$f" ] || f="$HYGIENE_ROOT/etc/ssh/sshd_config.d/09-sshd-limits.conf"
+	if [ "${SSHD_OLD:-0}" = 1 ] && grep -qi '^[[:space:]]*persourcepenalties' "$f" 2>/dev/null; then
+		echo "$f: line 16: Bad configuration option: PerSourcePenalties" >&2
+		echo "$f: terminating, 1 bad configuration options" >&2
+		exit 1
+	fi
+	[ -z "${SSHD_BAD:-}" ] || { echo "$f: simulated invalid config" >&2; exit 1; }
+	exit 0 ;;
+-T)
+	echo "maxstartups 40:30:100"
+	[ "${SSHD_OLD:-0}" = 1 ] || echo "persourcepenalties noauth:0"
+	exit 0 ;;
+esac
+exit 0
+S
+	chmod +x "$STUB/sshd"
+	export PATH="$STUB:$PATH"
+	DROP="$HYGIENE_ROOT/etc/ssh/sshd_config.d/09-sshd-limits.conf"
+}
+
+@test "sshd without PerSourcePenalties support: drop-in written without it, engine exits 0, other bounds kept" {
+	setup_apply
+	run env SSHD_OLD=1 bash "$ENGINE"
+	[ "$status" -eq 0 ]
+	grep -qi 'PerSourcePenalties is not supported' <<< "$output"
+	[ -f "$DROP" ]
+	run grep -Ei '^persourcepenalties' "$DROP"
+	[ "$status" -eq 1 ]
+	grep -Eiq '^maxstartups[[:space:]]+40:30:100' "$DROP"
+	grep -Eiq '^maxsessions[[:space:]]+20' "$DROP"
+	grep -Eiq '^clientaliveinterval[[:space:]]+60' "$DROP"
+	grep -Eiq '^clientalivecountmax[[:space:]]+3' "$DROP"
+}
+
+@test "sshd with PerSourcePenalties support: line present (current behaviour)" {
+	setup_apply
+	run bash "$ENGINE"
+	[ "$status" -eq 0 ]
+	grep -Eiq '^persourcepenalties[[:space:]]+noauth:0[[:space:]]*$' "$DROP"
+	grep -Eiq '^maxstartups[[:space:]]+40:30:100' "$DROP"
+}
+
+@test "a stale bad drop-in on disk is replaced on an old sshd (self-heals the stuck VM)" {
+	setup_apply
+	printf 'MaxStartups 40:30:100\nPerSourcePenalties noauth:0\n' > "$DROP"
+	run env SSHD_OLD=1 bash "$ENGINE"
+	[ "$status" -eq 0 ]
+	run grep -Ei '^persourcepenalties' "$DROP"
+	[ "$status" -eq 1 ]
+}
+
+@test "an invalid drop-in is never installed when validation fails (no prior file)" {
+	setup_apply
+	run env SSHD_BAD=1 bash "$ENGINE"
+	[ "$status" -ne 0 ]
+	[ ! -e "$DROP" ]
+	[ ! -e "$DROP.tmp" ]
+	grep -qi 'simulated invalid config' <<< "$output"
+}
+
+@test "an invalid drop-in never replaces the previous file when validation fails" {
+	setup_apply
+	printf '# previous\nMaxStartups 40:30:100\n' > "$DROP"
+	run env SSHD_BAD=1 bash "$ENGINE"
+	[ "$status" -ne 0 ]
+	grep -q '^# previous' "$DROP"
+}
