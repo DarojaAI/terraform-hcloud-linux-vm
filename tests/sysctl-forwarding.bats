@@ -141,7 +141,7 @@ STUB
 	for fn in render_journald_dropin render_apt_auto_upgrades render_apt_unattended \
 	          render_host_hygiene_env render_disk_watch_script render_disk_watch_service \
 	          render_disk_watch_timer sshd_limits_dropin fail2ban_ignoreip_dropin \
-	          render_sysctl_forwarding; do
+	          render_sysctl_forwarding render_tmpfiles_tmp; do
 		eval "$(sed -n "/^${fn}() {/,/^}$/p" "$ENGINE")"
 		[ "$(type -t "$fn")" = "function" ]
 	done
@@ -161,7 +161,8 @@ STUB
 		"etc/systemd/system/disk-watch.timer|render_disk_watch_timer" \
 		"etc/ssh/sshd_config.d/09-sshd-limits.conf|sshd_limits_dropin" \
 		"etc/fail2ban/jail.d/10-lds-ignoreip.conf|fail2ban_ignoreip_dropin" \
-		"etc/sysctl.d/90-host-hygiene-forwarding.conf|render_sysctl_forwarding"; do
+		"etc/sysctl.d/90-host-hygiene-forwarding.conf|render_sysctl_forwarding" \
+		"etc/tmpfiles.d/tmp.conf|render_tmpfiles_tmp"; do
 		rel="${spec%%|*}"
 		fn="${spec#*|}"
 		mkdir -p "$LIVE/$(dirname "$rel")"
@@ -183,7 +184,7 @@ EOF
 	done
 	run env PATH="$STUB:$PATH" bash "$ENGINE" --check
 	[ "$status" -eq 0 ]
-	echo "$output" | grep -q "check: 10 artifacts compared"
+	echo "$output" | grep -q "check: 11 artifacts compared"
 	echo "$output" | grep -q 'ok       /etc/sysctl.d/90-host-hygiene-forwarding.conf'
 	echo "$output" | grep -q 'ok       /etc/fail2ban/jail.d/10-lds-ignoreip.conf'
 	[ ! -e "$BATS_TEST_TMPDIR/marker" ]
@@ -193,6 +194,6 @@ EOF
 	[ "$status" -eq 1 ]
 	echo "$output" | grep -q "DRIFT    /etc/sysctl.d/90-host-hygiene-forwarding.conf"
 	echo "$output" | grep -q 'differs at line 1'
-	echo "$output" | grep -q "check: 10 artifacts compared"
+	echo "$output" | grep -q "check: 11 artifacts compared"
 	[ ! -e "$BATS_TEST_TMPDIR/marker" ]
 }

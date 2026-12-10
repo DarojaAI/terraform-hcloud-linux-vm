@@ -11,6 +11,7 @@
 #   6. fail2ban sshd ignoreip  — /etc/fail2ban/jail.d/10-lds-ignoreip.conf
 #      (GitHub Actions runner ranges + weekly refresh unit)
 #   6. sysctl forwarding       — /etc/sysctl.d/90-host-hygiene-forwarding.conf
+#   7. /tmp tmpfiles age (3d)  — /etc/tmpfiles.d/tmp.conf
 #
 # Deliberately NOT here (layering): workload-specific retention (capture
 # pruner, disk-warden, growth report) lives in linux-desktop-seed at user
@@ -1293,6 +1294,30 @@ else
 			fi
 			info "sysctl forwarding verified: net.ipv4.ip_forward=$EFFECTIVE_IPV4, net.ipv6.conf.all.forwarding=$EFFECTIVE_IPV6 (as configured)"
 		fi
+	fi
+fi
+
+# 7. /tmp tmpfiles age (always managed)
+# ═══════════════════════════════════════════════════════════════════════
+# /tmp is tmpfs; the stock `q /tmp 1777 root root 10d` rule let scratch fill
+# swap. This drop-in uses the SAME filename as /usr/lib/tmpfiles.d/tmp.conf,
+# so /etc/tmpfiles.d/tmp.conf overrides it wholesale; the daily
+# systemd-tmpfiles-clean.timer picks it up with no reload.
+render_tmpfiles_tmp() {
+	cat <<'EOF'
+# /tmp cleanup age — L1 host hygiene (scripts/host-hygiene.sh section 7).
+# Overrides /usr/lib/tmpfiles.d/tmp.conf (10d) by sharing its filename.
+q /tmp 1777 root root 3d
+EOF
+}
+
+TMPFILES_TMP_CONF=/etc/tmpfiles.d/tmp.conf
+if [ -n "$HYGIENE_DRY_RUN" ]; then
+	info "DRY RUN: would write $TMPFILES_TMP_CONF (mode 0644): q /tmp 1777 root root 3d"
+else
+	hygiene_install "$TMPFILES_TMP_CONF" render_tmpfiles_tmp 0644
+	if [ "$MODE" = apply ]; then
+		info "tmpfiles written: /tmp age 3d ($TMPFILES_TMP_CONF, mode 0644)"
 	fi
 fi
 
