@@ -53,6 +53,23 @@ is_elf() {
 	[ "$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')" = "7f454c46" ]
 }
 
+# Root runs git (clone over https -> git-remote-https from this tree), so the
+# whole prefix must be root-owned and not group/world-writable, or uid-1000
+# gets root code execution (issue #30). Repair, then fail if anything is left.
+harden_prefix() {
+	[ -d "$GIT_PREFIX" ] || return 0
+	chown -R root:root "$GIT_PREFIX"
+	chmod -R go-w "$GIT_PREFIX"
+	local bad
+	bad=$(find "$GIT_PREFIX" \( ! -user root -o -perm /022 \) ! -type l -print 2>/dev/null | head -20)
+	if [ -n "$bad" ]; then
+		error "$GIT_PREFIX has non-root-owned or group/world-writable paths:"
+		echo "$bad" >&2
+		exit 1
+	fi
+	info "$GIT_PREFIX is root-owned and not group/world-writable"
+}
+
 # ── Persist a canonical copy for operator re-runs (was /tmp-ephemeral) ──
 if [ "$(readlink -f "$0")" != "$SELF_COPY" ]; then
 	mkdir -p "$(dirname "$SELF_COPY")"
@@ -70,6 +87,7 @@ if [ -x "$GIT_PREFIX/bin/git" ]; then
 	if is_elf "$GIT_PREFIX/bin/git"; then
 		info "git ${GIT_VERSION} already provisioned as a real ELF binary at $GIT_PREFIX/bin/git — skipping"
 		"$GIT_PREFIX/bin/git" --version
+		harden_prefix
 		exit 0
 	fi
 	warn "existing $GIT_PREFIX/bin/git is NOT an ELF binary (clobbered by a guard?) — rebuilding/repairing"
@@ -167,3 +185,5 @@ done
 
 INSTALLED_VERSION=$("$GIT_PREFIX/bin/git" --version)
 info "git ${INSTALLED_VERSION} provisioned at $GIT_PREFIX/bin/git ($WRAPPER execs it)"
+
+harden_prefix
