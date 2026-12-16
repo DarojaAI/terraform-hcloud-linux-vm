@@ -67,3 +67,25 @@ run "enable_protection_sets_delete_and_rebuild_together" {
     error_message = "enable_protection must not turn on backups"
   }
 }
+
+run "keep_disk_defaults_to_false" {
+  command = plan
+
+  assert {
+    condition     = hcloud_server.main.keep_disk == false
+    error_message = "keep_disk must default to false so existing callers see no change"
+  }
+}
+
+run "keep_disk_true_reaches_the_server" {
+  command = plan
+
+  variables {
+    keep_disk = true
+  }
+
+  assert {
+    condition     = hcloud_server.main.keep_disk == true
+    error_message = "keep_disk = true must be passed to hcloud_server"
+  }
+}

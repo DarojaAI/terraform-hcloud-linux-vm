@@ -73,6 +73,12 @@ variable "enable_protection" {
   default     = false
 }
 
+variable "keep_disk" {
+  description = "When true, a server_type change keeps the current disk size, so the server can be resized down to a smaller type later. When false (the default), the provider upgrades the disk together with the new type, and that cannot be undone: the disk never shrinks again."
+  type        = bool
+  default     = false
+}
+
 # =============================================================================
 # Host hygiene (generic, workload-agnostic bounds — L1 scope)
 # =============================================================================

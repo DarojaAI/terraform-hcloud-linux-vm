@@ -40,6 +40,11 @@ resource "hcloud_server" "main" {
   delete_protection  = var.enable_protection
   rebuild_protection = var.enable_protection
 
+  # Off by default: a server_type change then upgrades the disk with the new
+  # type, which cannot be undone. true keeps the disk size so the server can
+  # be resized down later.
+  keep_disk = var.keep_disk
+
   lifecycle {
     prevent_destroy = true
 
