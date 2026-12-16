@@ -217,6 +217,7 @@ Provider is configured automatically by this module. You only need to pass `hclo
 | `sysctl_forwarding` | Write the forwarding drop-in `90-host-hygiene-forwarding.conf` (`net.ipv4.ip_forward=1`, `net.ipv6.conf.all.forwarding=1`), apply it, and assert the effective values from `/proc/sys`; `false` stops managing forwarding | `bool` | `true` | No |
 | `enable_backups` | Turn on Hetzner's automatic daily server backups (paid add-on). See [Backups and protection](#backups-and-protection) | `bool` | `false` | No |
 | `enable_protection` | Turn on delete and rebuild protection for the server. See [Backups and protection](#backups-and-protection) | `bool` | `false` | No |
+| `keep_disk` | When `true`, a server_type change keeps the disk size so the server can be resized down later. When `false`, the provider upgrades the disk with the new type and that cannot be undone | `bool` | `false` | No |
 
 #### Server Type Reference
 
