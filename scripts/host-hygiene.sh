@@ -1331,11 +1331,10 @@ fi
 # disk: a big-RAM box on a small disk must not fill it). Activation is
 # declared as a native .swap unit rather than an fstab line, so --check
 # compares it like every other artifact.
-# Test seams: HYGIENE_MEMINFO, HYGIENE_SWAP_FILE, HYGIENE_ZSWAP_ROOT,
-# HYGIENE_SWAPON_CMD, HYGIENE_MKSWAP_CMD, HYGIENE_FALLOCATE_CMD.
+# Test seams: HYGIENE_MEMINFO, HYGIENE_SWAP_FILE,
+# HYGIENE_SWAPON_CMD, HYGIENE_MKSWAP_CMD, HYGIENE_FALLOCATE_CMD, HYGIENE_DF_CMD.
 SWAP_FILE="${HYGIENE_SWAP_FILE:-/swapfile2}"
 MEMINFO="${HYGIENE_MEMINFO:-/proc/meminfo}"
-ZSWAP_ROOT="${HYGIENE_ZSWAP_ROOT:-/sys/module/zswap/parameters}"
 SWAPON_CMD="${HYGIENE_SWAPON_CMD:-swapon}"
 MKSWAP_CMD="${HYGIENE_MKSWAP_CMD:-mkswap}"
 FALLOCATE_CMD="${HYGIENE_FALLOCATE_CMD:-fallocate}"
@@ -1399,12 +1398,20 @@ else
 			if [ ! -f "$swap_live" ]; then
 				"$FALLOCATE_CMD" -l "${swap_gb}G" "$swap_live" || error "swap: fallocate failed for $swap_live"
 				chmod 600 "$swap_live" 2>/dev/null || true
-				"$MKSWAP_CMD" -- "$swap_live" >/dev/null 2>&1 && fresh=1 || fresh=0
+				if "$MKSWAP_CMD" -- "$swap_live" >/dev/null 2>&1; then
+					fresh=1
+				else
+					fresh=0
+				fi
 			else
 				fresh=0
 			fi
 			if [ "${fresh:-0}" -eq 1 ]; then
-				"$SWAPON_CMD" -- "$swap_live" && info "swap: activated ${swap_gb}G $SWAP_FILE" || error "swap: swapon failed for $swap_live"
+				if "$SWAPON_CMD" -- "$swap_live"; then
+					info "swap: activated ${swap_gb}G $SWAP_FILE"
+				else
+					error "swap: swapon failed for $swap_live"
+				fi
 			fi
 		fi
 		hygiene_install "$SWAP_UNIT" render_swap_unit 0644
