@@ -199,7 +199,7 @@ Provider is configured automatically by this module. You only need to pass `hclo
 | `ssh_public_key` | SSH public key content to inject at boot for passwordless access | `string` | `""` | No |
 | `labels` | Key-value pairs to apply as labels to the server. Useful for organization and cost tracking | `map(string)` | `{}` | No |
 | `journald_max_use` | journald `SystemMaxUse` cap (journald size syntax, e.g. `500M`, `1G`) — bounds the journal so it can never fill the root disk | `string` | `"1G"` | No |
-| `swap_size_gb` | Managed `/swapfile2` size in GB (zswap enabled alongside); `null` = a quarter of RAM, clamped 2-8G and capped at 5% of the free disk | `number` | `null` | No |
+| `swap_size_gb` | Managed `/swapfile2` size in GB (zswap enabled alongside); empty = a quarter of RAM, clamped 2-8G and capped at 5% of the free disk | `string` | `""` | No |
 | `enable_docker_prune` | Install & enable the weekly docker-prune timer (`docker system prune -f --filter until=…`; never `-a`, never volumes). Ignored on VMs without docker | `bool` | `true` | No |
 | `docker_prune_until` | Age filter for docker-prune (`--filter until=…`), e.g. `24h`, `168h` | `string` | `"168h"` | No |
 | `enable_unattended_upgrades` | Ensure `unattended-upgrades` runs SECURITY-ONLY auto-upgrades (no auto-reboot) | `bool` | `true` | No |
@@ -216,7 +216,7 @@ Provider is configured automatically by this module. You only need to pass `hclo
 | `first_boot_extra_script` | Bash script run as root at the end of first boot, after host hygiene; if it fails, first boot exits non-zero. New servers only (`user_data` is ignored after creation). Must be idempotent: re-running `/opt/first-boot.sh` re-runs it. Never inline secrets: `user_data` is stored in plain text in Terraform state, readable through the Hetzner API and the metadata service, and left on disk; have the script fetch them | `string` | `""` | No |
 | `create_firewall`, `firewall_target_env` | Linux-desktop-seed's Paperclip test firewall (TCP 80/443 from anywhere, only when `firewall_target_env = "test"`). Set `create_firewall = false` unless you want it; it will move out of this module in the next major release | `bool`, `string` | `true`, `"test"` | No |
 | `sysctl_forwarding` | Write the forwarding drop-in `90-host-hygiene-forwarding.conf` (`net.ipv4.ip_forward=1`, `net.ipv6.conf.all.forwarding=1`), apply it, and assert the effective values from `/proc/sys`; `false` stops managing forwarding | `bool` | `true` | No |
-| `swap_size_gb` | `null` | Swap file size; `null` derives it from RAM and free disk |
+| `swap_size_gb` | `""` | Swap file size in GB (2-8); empty derives it from RAM and free disk |
 | `enable_backups` | Turn on Hetzner's automatic daily server backups (paid add-on). See [Backups and protection](#backups-and-protection) | `bool` | `false` | No |
 | `enable_protection` | Turn on delete and rebuild protection for the server. See [Backups and protection](#backups-and-protection) | `bool` | `false` | No |
 | `keep_disk` | When `true`, a server_type change keeps the disk size so the server can be resized down later. When `false`, the provider upgrades the disk with the new type and that cannot be undone | `bool` | `false` | No |

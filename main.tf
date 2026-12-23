@@ -146,7 +146,7 @@ locals {
     git_pin_sha256                   = filesha256("${path.module}/scripts/git-pin.sh")
     hygiene_sha256                   = filesha256("${path.module}/scripts/host-hygiene.sh")
     hygiene_journald_max_use         = var.journald_max_use
-    hygiene_swap_size_gb             = try(tostring(var.swap_size_gb), "")
+    hygiene_swap_size_gb             = var.swap_size_gb
     hygiene_docker_prune             = tostring(var.enable_docker_prune)
     hygiene_docker_prune_until       = var.docker_prune_until
     hygiene_packages                 = join(" ", var.hygiene_packages)

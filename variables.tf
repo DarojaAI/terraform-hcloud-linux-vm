@@ -95,14 +95,13 @@ variable "journald_max_use" {
 }
 
 variable "swap_size_gb" {
-  description = "Size of the L1-managed swapfile (/swapfile2) in GB, with zswap enabled. null derives it from RAM (a quarter, clamped 2-8) and caps it at 5% of the free disk. The host's legacy /swapfile is never touched."
-  type        = number
-  default     = null
+  description = "Size of the L1-managed swapfile (/swapfile2) in GB, with zswap enabled. Empty derives it from RAM (a quarter, clamped 2-8) and caps it at 5% of the free disk. The host's legacy /swapfile is never touched."
+  type        = string
+  default     = ""
 
   validation {
-    # try(): both operands of && are evaluated, and null >= 2 is an error.
-    condition     = try(var.swap_size_gb == null || (var.swap_size_gb >= 2 && var.swap_size_gb <= 8), true)
-    error_message = "swap_size_gb must be null or between 2 and 8."
+    condition     = can(regex("^$|^[2-8]$", var.swap_size_gb))
+    error_message = "swap_size_gb must be empty (derive from RAM and disk) or a whole number of GB between 2 and 8."
   }
 }
 
