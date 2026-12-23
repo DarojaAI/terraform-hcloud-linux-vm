@@ -199,6 +199,7 @@ Provider is configured automatically by this module. You only need to pass `hclo
 | `ssh_public_key` | SSH public key content to inject at boot for passwordless access | `string` | `""` | No |
 | `labels` | Key-value pairs to apply as labels to the server. Useful for organization and cost tracking | `map(string)` | `{}` | No |
 | `journald_max_use` | journald `SystemMaxUse` cap (journald size syntax, e.g. `500M`, `1G`) — bounds the journal so it can never fill the root disk | `string` | `"1G"` | No |
+| `swap_size_gb` | Managed `/swapfile2` size in GB (zswap enabled alongside); empty = a quarter of RAM, clamped 2-8G and capped at 5% of the free disk | `string` | `""` | No |
 | `enable_docker_prune` | Install & enable the weekly docker-prune timer (`docker system prune -f --filter until=…`; never `-a`, never volumes). Ignored on VMs without docker | `bool` | `true` | No |
 | `docker_prune_until` | Age filter for docker-prune (`--filter until=…`), e.g. `24h`, `168h` | `string` | `"168h"` | No |
 | `enable_unattended_upgrades` | Ensure `unattended-upgrades` runs SECURITY-ONLY auto-upgrades (no auto-reboot) | `bool` | `true` | No |
@@ -215,6 +216,7 @@ Provider is configured automatically by this module. You only need to pass `hclo
 | `first_boot_extra_script` | Bash script run as root at the end of first boot, after host hygiene; if it fails, first boot exits non-zero. New servers only (`user_data` is ignored after creation). Must be idempotent: re-running `/opt/first-boot.sh` re-runs it. Never inline secrets: `user_data` is stored in plain text in Terraform state, readable through the Hetzner API and the metadata service, and left on disk; have the script fetch them | `string` | `""` | No |
 | `create_firewall`, `firewall_target_env` | Linux-desktop-seed's Paperclip test firewall (TCP 80/443 from anywhere, only when `firewall_target_env = "test"`). Set `create_firewall = false` unless you want it; it will move out of this module in the next major release | `bool`, `string` | `true`, `"test"` | No |
 | `sysctl_forwarding` | Write the forwarding drop-in `90-host-hygiene-forwarding.conf` (`net.ipv4.ip_forward=1`, `net.ipv6.conf.all.forwarding=1`), apply it, and assert the effective values from `/proc/sys`; `false` stops managing forwarding | `bool` | `true` | No |
+| `swap_size_gb` | `""` | Swap file size in GB (2-8); empty derives it from RAM and free disk |
 | `enable_backups` | Turn on Hetzner's automatic daily server backups (paid add-on). See [Backups and protection](#backups-and-protection) | `bool` | `false` | No |
 | `enable_protection` | Turn on delete and rebuild protection for the server. See [Backups and protection](#backups-and-protection) | `bool` | `false` | No |
 | `keep_disk` | When `true`, a server_type change keeps the disk size so the server can be resized down later. When `false`, the provider upgrades the disk with the new type and that cannot be undone | `bool` | `false` | No |
@@ -379,7 +381,7 @@ not ELF, so the script **rebuilds/repairs** the pin instead of blindly skipping.
 
 Every VM this module creates is born **bounded**: `scripts/first-boot.sh`
 (user_data) runs the generic host-hygiene engine `scripts/host-hygiene.sh`,
-which installs seven workload-agnostic bounds:
+which installs eight workload-agnostic bounds:
 
 1. **journald cap** — `/etc/systemd/journald.conf.d/90-host-hygiene.conf` sets
    `SystemMaxUse` (default `1G`), so the journal can never fill the root disk.
@@ -448,6 +450,13 @@ which installs seven workload-agnostic bounds:
    exactly these two keys — before this drop-in nothing in either repo wrote
    them, so the check passed only because something outside both repos set
    them. `sysctl_forwarding = false` disables management entirely.
+8. **swap + zswap** — a managed `/swapfile2` (size `swap_size_gb`, else a
+   quarter of RAM clamped 2-8G and capped at 5% of the free disk) activated
+   by a native `swapfile2-swap.swap` unit, plus `zswap-enable.service`
+   (`enabled=1`, `max_pool_percent=25`): compressed swap in RAM cuts the
+   disk-IO cost of swapping on a memory-pressured box. The host's legacy
+   `/swapfile` is never touched; `HYGIENE_SWAP=false` disables management.
+   The engine's `--check` compares both units like every other artifact.
 
 ### What runs when
 
@@ -460,6 +469,7 @@ which installs seven workload-agnostic bounds:
 | sshd connection bounds | first boot + bootstrap | immediate (`sshd -t` + reload + effective-value assert) | `sshd` daemon (drop-in `09-sshd-limits.conf`) | every VM (`sshd_max_startups = "0"` = off) |
 | fail2ban sshd ignoreip | first boot + bootstrap | install: immediate; ranges re-resolved weekly (`Persistent=false`) | `fail2ban-ignoreip-refresh.timer` → reloads fail2ban only on change | every VM with fail2ban (drop-in `10-lds-ignoreip.conf`) |
 | sysctl forwarding | first boot + bootstrap | immediate (`sysctl --system` + `/proc/sys` effective-value assert) | kernel (drop-in `90-host-hygiene-forwarding.conf`) | every VM (`sysctl_forwarding = "false"` = off) |
+| swap + zswap | first boot + bootstrap | one-time (`swapon` + `systemctl enable --now`) | `swapfile2-swap.swap`, `zswap-enable.service` | every VM (`HYGIENE_SWAP=false` = off) |
 
 ### Knobs
 
