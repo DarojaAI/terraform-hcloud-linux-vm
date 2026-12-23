@@ -51,6 +51,8 @@ chmod 0755 "$HYGIENE_ENGINE"
 # shellcheck disable=SC2154
 export HYGIENE_JOURNALD_MAX_USE="${hygiene_journald_max_use}"
 # shellcheck disable=SC2154
+export HYGIENE_SWAP_SIZE_GB="${hygiene_swap_size_gb}"
+# shellcheck disable=SC2154
 export HYGIENE_DOCKER_PRUNE="${hygiene_docker_prune}"
 # shellcheck disable=SC2154
 export HYGIENE_DOCKER_PRUNE_UNTIL="${hygiene_docker_prune_until}"

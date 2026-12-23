@@ -11,6 +11,7 @@
 #   6. fail2ban sshd ignoreip  — /etc/fail2ban/jail.d/10-lds-ignoreip.conf
 #      (GitHub Actions runner ranges + weekly refresh unit)
 #   6. sysctl forwarding       — /etc/sysctl.d/90-host-hygiene-forwarding.conf
+#   8. swap + zswap            — /swapfile2 (size from RAM, capped by disk) + native swap/zswap units
 #   7. /tmp tmpfiles age (3d)  — /etc/tmpfiles.d/tmp.conf
 #
 # Deliberately NOT here (layering): workload-specific retention (capture
@@ -1318,6 +1319,100 @@ else
 	hygiene_install "$TMPFILES_TMP_CONF" render_tmpfiles_tmp 0644
 	if [ "$MODE" = apply ]; then
 		info "tmpfiles written: /tmp age 3d ($TMPFILES_TMP_CONF, mode 0644)"
+	fi
+fi
+
+# ═══════════════════════════════════════════════════════════════════════
+# 8. swap + zswap (L1 owns host settings; terraform-hcloud-linux-vm#22)
+# ═══════════════════════════════════════════════════════════════════════
+# A second, managed swapfile plus zswap (compressed swap in RAM). The legacy
+# /swapfile is never touched. Size: HYGIENE_SWAP_SIZE_GB, else RAM/4, clamped
+# 2..8G, and never more than 5% of the free space on its filesystem (swap is
+# disk: a big-RAM box on a small disk must not fill it). Activation is
+# declared as a native .swap unit rather than an fstab line, so --check
+# compares it like every other artifact.
+# Test seams: HYGIENE_MEMINFO, HYGIENE_SWAP_FILE, HYGIENE_ZSWAP_ROOT,
+# HYGIENE_SWAPON_CMD, HYGIENE_MKSWAP_CMD, HYGIENE_FALLOCATE_CMD.
+SWAP_FILE="${HYGIENE_SWAP_FILE:-/swapfile2}"
+MEMINFO="${HYGIENE_MEMINFO:-/proc/meminfo}"
+ZSWAP_ROOT="${HYGIENE_ZSWAP_ROOT:-/sys/module/zswap/parameters}"
+SWAPON_CMD="${HYGIENE_SWAPON_CMD:-swapon}"
+MKSWAP_CMD="${HYGIENE_MKSWAP_CMD:-mkswap}"
+FALLOCATE_CMD="${HYGIENE_FALLOCATE_CMD:-fallocate}"
+DF_CMD="${HYGIENE_DF_CMD:-df}"
+SWAP_UNIT="/etc/systemd/system/$(printf '%s' "${SWAP_FILE#/}" | tr '/' '-')-swap.swap"
+ZSWAP_UNIT=/etc/systemd/system/zswap-enable.service
+
+# Pure: the managed swap size in GB (see above). 0 = the disk cannot afford it.
+resolve_swap_size_gb() {
+	local mem_gb size_gb free_kb cap_gb
+	mem_gb=$(( $(awk '/^MemTotal:/{print $2; exit}' "$MEMINFO" 2>/dev/null || echo 0) / 1024 / 1024 ))
+	size_gb="${HYGIENE_SWAP_SIZE_GB:-$(( mem_gb / 4 ))}"
+	case "$size_gb" in
+		'' | *[!0-9]*) error "swap size must be a whole number of GB (got '$size_gb')"; return 2 ;;
+	esac
+	[ "$size_gb" -ge 2 ] || size_gb=2
+	[ "$size_gb" -le 8 ] || size_gb=8
+	free_kb=$("$DF_CMD" -Pk "$(dirname "$SWAP_FILE")" 2>/dev/null | awk 'NR==2{print $4; exit}')
+	cap_gb=$(( ${free_kb:-0} / 1024 / 1024 / 20 ))   # 5% of the free space
+	[ "$size_gb" -le "$cap_gb" ] || size_gb="$cap_gb"
+	printf '%s' "$size_gb"
+}
+
+# Pure renders (stdout; tests extract them like the other sections).
+render_swap_unit() {
+	printf '[Unit]\nDescription=Managed swap file %s - L1 host hygiene\n\n[Swap]\nWhat=%s\n\n[Install]\nWantedBy=swap.target\n' "$SWAP_FILE" "$SWAP_FILE"
+}
+
+render_zswap_unit() {
+	cat <<'EOF'
+[Unit]
+Description=Enable zswap (compressed swap in RAM) - L1 host hygiene
+After=local-fs.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 1 > /sys/module/zswap/parameters/enabled; echo 25 > /sys/module/zswap/parameters/max_pool_percent'
+
+[Install]
+WantedBy=multi-user.target
+EOF
+}
+
+info "swap + zswap: gate=${HYGIENE_SWAP:-true} file=$SWAP_FILE"
+if [ "${HYGIENE_SWAP:-true}" != "true" ]; then
+	warn "swap disabled - skipping (existing swap stays active)"
+elif [ -n "$HYGIENE_DRY_RUN" ]; then
+	info "DRY RUN: would ensure $(resolve_swap_size_gb 2>/dev/null || echo '?')G swap at $SWAP_FILE, install $SWAP_UNIT + $ZSWAP_UNIT and enable both"
+else
+	swap_gb="$(resolve_swap_size_gb)" || swap_gb=0
+	if [ "${swap_gb:-0}" -lt 2 ]; then
+		warn "swap: only ${swap_gb:-0}G affordable on $SWAP_FILE's filesystem (5% cap) - not managing it"
+	else
+		swap_live="$LIVE_ROOT$SWAP_FILE"
+		if "$SWAPON_CMD" --show=NAME --noheadings 2>/dev/null | grep -qx -- "$SWAP_FILE"; then
+			info "swap: $SWAP_FILE already active"
+		elif [ "$MODE" = check ]; then
+			warn "swap: $SWAP_FILE is not active (apply would create ${swap_gb}G and activate it)"
+		else
+			if [ ! -f "$swap_live" ]; then
+				"$FALLOCATE_CMD" -l "${swap_gb}G" "$swap_live" || error "swap: fallocate failed for $swap_live"
+				chmod 600 "$swap_live" 2>/dev/null || true
+				"$MKSWAP_CMD" -- "$swap_live" >/dev/null 2>&1 && fresh=1 || fresh=0
+			else
+				fresh=0
+			fi
+			if [ "${fresh:-0}" -eq 1 ]; then
+				"$SWAPON_CMD" -- "$swap_live" && info "swap: activated ${swap_gb}G $SWAP_FILE" || error "swap: swapon failed for $swap_live"
+			fi
+		fi
+		hygiene_install "$SWAP_UNIT" render_swap_unit 0644
+		hygiene_install "$ZSWAP_UNIT" render_zswap_unit 0644
+		if [ "$MODE" = apply ]; then
+			systemctl_apply daemon-reload
+			systemctl_apply enable --now "$(basename "$SWAP_UNIT")" "$(basename "$ZSWAP_UNIT")"
+		fi
 	fi
 fi
 
