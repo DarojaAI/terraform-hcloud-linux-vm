@@ -141,7 +141,7 @@ STUB
 	for fn in render_journald_dropin render_apt_auto_upgrades render_apt_unattended \
 	          render_host_hygiene_env render_disk_watch_script render_disk_watch_service \
 	          render_disk_watch_timer sshd_limits_dropin fail2ban_ignoreip_dropin \
-	          render_sysctl_forwarding render_tmpfiles_tmp; do
+	          render_sysctl_forwarding render_tmpfiles_tmp render_swap_unit render_zswap_unit; do
 		eval "$(sed -n "/^${fn}() {/,/^}$/p" "$ENGINE")"
 		[ "$(type -t "$fn")" = "function" ]
 	done
@@ -150,6 +150,8 @@ STUB
 	# needs $FAIL2BAN_CIDRS to render at all, so mirror the engine's values
 	# (exactly like tests/hygiene-check.bats).
 	FAIL2BAN_CACHE=/var/lib/host-hygiene/fail2ban-cidrs.txt
+	# the swap unit render interpolates its file path; mirror the engine default
+	SWAP_FILE=/swapfile2
 	FAIL2BAN_CIDRS="140.82.112.0/20 209.99.190.0/24 2603:1020::/47"
 	for spec in \
 		"etc/systemd/journald.conf.d/90-host-hygiene.conf|render_journald_dropin" \
@@ -162,7 +164,9 @@ STUB
 		"etc/ssh/sshd_config.d/09-sshd-limits.conf|sshd_limits_dropin" \
 		"etc/fail2ban/jail.d/10-lds-ignoreip.conf|fail2ban_ignoreip_dropin" \
 		"etc/sysctl.d/90-host-hygiene-forwarding.conf|render_sysctl_forwarding" \
-		"etc/tmpfiles.d/tmp.conf|render_tmpfiles_tmp"; do
+		"etc/tmpfiles.d/tmp.conf|render_tmpfiles_tmp" \
+		"etc/systemd/system/swapfile2-swap.swap|render_swap_unit" \
+		"etc/systemd/system/zswap-enable.service|render_zswap_unit"; do
 		rel="${spec%%|*}"
 		fn="${spec#*|}"
 		mkdir -p "$LIVE/$(dirname "$rel")"
@@ -184,7 +188,7 @@ EOF
 	done
 	run env PATH="$STUB:$PATH" bash "$ENGINE" --check
 	[ "$status" -eq 0 ]
-	echo "$output" | grep -q "check: 11 artifacts compared"
+	echo "$output" | grep -q "check: 13 artifacts compared"
 	echo "$output" | grep -q 'ok       /etc/sysctl.d/90-host-hygiene-forwarding.conf'
 	echo "$output" | grep -q 'ok       /etc/fail2ban/jail.d/10-lds-ignoreip.conf'
 	[ ! -e "$BATS_TEST_TMPDIR/marker" ]
@@ -194,6 +198,6 @@ EOF
 	[ "$status" -eq 1 ]
 	echo "$output" | grep -q "DRIFT    /etc/sysctl.d/90-host-hygiene-forwarding.conf"
 	echo "$output" | grep -q 'differs at line 1'
-	echo "$output" | grep -q "check: 11 artifacts compared"
+	echo "$output" | grep -q "check: 13 artifacts compared"
 	[ ! -e "$BATS_TEST_TMPDIR/marker" ]
 }

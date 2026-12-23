@@ -100,7 +100,8 @@ variable "swap_size_gb" {
   default     = null
 
   validation {
-    condition     = var.swap_size_gb == null || (var.swap_size_gb >= 2 && var.swap_size_gb <= 8)
+    # try(): both operands of && are evaluated, and null >= 2 is an error.
+    condition     = try(var.swap_size_gb == null || (var.swap_size_gb >= 2 && var.swap_size_gb <= 8), true)
     error_message = "swap_size_gb must be null or between 2 and 8."
   }
 }

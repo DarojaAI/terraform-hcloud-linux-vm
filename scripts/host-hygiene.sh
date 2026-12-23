@@ -1385,26 +1385,22 @@ if [ "${HYGIENE_SWAP:-true}" != "true" ]; then
 elif [ -n "$HYGIENE_DRY_RUN" ]; then
 	info "DRY RUN: would ensure $(resolve_swap_size_gb 2>/dev/null || echo '?')G swap at $SWAP_FILE, install $SWAP_UNIT + $ZSWAP_UNIT and enable both"
 else
-	swap_gb="$(resolve_swap_size_gb)" || swap_gb=0
-	if [ "${swap_gb:-0}" -lt 2 ]; then
-		warn "swap: only ${swap_gb:-0}G affordable on $SWAP_FILE's filesystem (5% cap) - not managing it"
-	else
-		swap_live="$LIVE_ROOT$SWAP_FILE"
-		if "$SWAPON_CMD" --show=NAME --noheadings 2>/dev/null | grep -qx -- "$SWAP_FILE"; then
+	# The units are DECLARED whatever the disk can afford: --check compares
+	# declarations, and a size that depends on free space must not change the
+	# compared surface between hosts. Only creating/activating is gated.
+	if [ "$MODE" = apply ]; then
+		swap_gb="$(resolve_swap_size_gb)" || swap_gb=0
+		if [ "${swap_gb:-0}" -lt 2 ]; then
+			warn "swap: only ${swap_gb:-0}G affordable on $SWAP_FILE's filesystem (5% cap) - not creating it"
+		elif "$SWAPON_CMD" --show=NAME --noheadings 2>/dev/null | grep -qx -- "$SWAP_FILE"; then
 			info "swap: $SWAP_FILE already active"
-		elif [ "$MODE" = check ]; then
-			warn "swap: $SWAP_FILE is not active (apply would create ${swap_gb}G and activate it)"
 		else
+			swap_live="$LIVE_ROOT$SWAP_FILE"
+			fresh=0
 			if [ ! -f "$swap_live" ]; then
 				"$FALLOCATE_CMD" -l "${swap_gb}G" "$swap_live" || error "swap: fallocate failed for $swap_live"
 				chmod 600 "$swap_live" 2>/dev/null || true
-				if "$MKSWAP_CMD" -- "$swap_live" >/dev/null 2>&1; then
-					fresh=1
-				else
-					fresh=0
-				fi
-			else
-				fresh=0
+				if "$MKSWAP_CMD" -- "$swap_live" >/dev/null 2>&1; then fresh=1; fi
 			fi
 			if [ "${fresh:-0}" -eq 1 ]; then
 				if "$SWAPON_CMD" -- "$swap_live"; then
@@ -1414,12 +1410,12 @@ else
 				fi
 			fi
 		fi
-		hygiene_install "$SWAP_UNIT" render_swap_unit 0644
-		hygiene_install "$ZSWAP_UNIT" render_zswap_unit 0644
-		if [ "$MODE" = apply ]; then
-			systemctl_apply daemon-reload
-			systemctl_apply enable --now "$(basename "$SWAP_UNIT")" "$(basename "$ZSWAP_UNIT")"
-		fi
+	fi
+	hygiene_install "$SWAP_UNIT" render_swap_unit 0644
+	hygiene_install "$ZSWAP_UNIT" render_zswap_unit 0644
+	if [ "$MODE" = apply ]; then
+		systemctl_apply daemon-reload
+		systemctl_apply enable --now "$(basename "$SWAP_UNIT")" "$(basename "$ZSWAP_UNIT")"
 	fi
 fi
 

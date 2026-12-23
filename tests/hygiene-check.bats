@@ -72,7 +72,7 @@ EOF
 	          fail2ban_ignoreip_dropin fail2ban_ignoreip_reload fail2ban_ignoreip_apply \
 	          fail2ban_refresh_unit render_fail2ban_refresh_service \
 	          render_fail2ban_refresh_timer render_fail2ban_ignoreip_refresh_script \
-	          render_sysctl_forwarding render_tmpfiles_tmp; do
+	          render_sysctl_forwarding render_tmpfiles_tmp render_swap_unit render_zswap_unit; do
 		eval "$(sed -n "/^${fn}() {/,/^}$/p" "$ENGINE")"
 		[ "$(type -t "$fn")" = "function" ]
 	done
@@ -88,6 +88,9 @@ seed_fixtures() {
 	# resolved-list cache under HYGIENE_ROOT instead, which is what the
 	# cache-absent test manipulates).
 	FAIL2BAN_CIDRS="$F2B_CIDR_FIXTURE"
+	# The swap render interpolates its file path; the engine defaults it, and
+	# the fixture shell must hold the same value to stay byte-identical.
+	SWAP_FILE=/swapfile2
 	for spec in \
 		"etc/systemd/journald.conf.d/90-host-hygiene.conf|render_journald_dropin" \
 		"etc/apt/apt.conf.d/52host-hygiene-auto-upgrades|render_apt_auto_upgrades" \
@@ -102,6 +105,8 @@ seed_fixtures() {
 		"etc/systemd/system/fail2ban-ignoreip-refresh.service|render_fail2ban_refresh_service" \
 		"etc/systemd/system/fail2ban-ignoreip-refresh.timer|render_fail2ban_refresh_timer" \
 		"etc/sysctl.d/90-host-hygiene-forwarding.conf|render_sysctl_forwarding" \
+		"etc/systemd/system/swapfile2-swap.swap|render_swap_unit" \
+		"etc/systemd/system/zswap-enable.service|render_zswap_unit" \
 		"etc/tmpfiles.d/tmp.conf|render_tmpfiles_tmp"; do
 		rel="${spec%%|*}"
 		fn="${spec#*|}"
@@ -119,7 +124,7 @@ seed_fixtures() {
 	seed_fixtures
 	run bash "$ENGINE" --check
 	[ "$status" -eq 0 ]
-	echo "$output" | grep -q "check: 14 artifacts compared"
+	echo "$output" | grep -q "check: 16 artifacts compared"
 	for rel in \
 		"/etc/systemd/journald.conf.d/90-host-hygiene.conf" \
 		"/etc/apt/apt.conf.d/52host-hygiene-auto-upgrades" \
@@ -161,7 +166,7 @@ seed_fixtures() {
 	[ "$status" -eq 1 ]
 	echo "$output" | grep -q "DRIFT    /etc/fail2ban/jail.d/10-lds-ignoreip.conf"
 	echo "$output" | grep -qE 'differs at line [0-9]+: live ".*2001:db8::/32.*" vs engine ".*"'
-	echo "$output" | grep -q "check: 14 artifacts compared"
+	echo "$output" | grep -q "check: 16 artifacts compared"
 }
 
 @test "missing artifact → exit 1 drift; absent fail2ban cache → exit 2 cannot-evaluate" {
@@ -170,7 +175,7 @@ seed_fixtures() {
 	run bash "$ENGINE" --check
 	[ "$status" -eq 1 ]
 	echo "$output" | grep -q "DRIFT    /etc/ssh/sshd_config.d/09-sshd-limits.conf  (missing on live host)"
-	echo "$output" | grep -q "check: 14 artifacts compared"
+	echo "$output" | grep -q "check: 16 artifacts compared"
 
 	# Without the resolved-list cache the jail drop-in cannot be evaluated:
 	# its expected content is unknowable, and --check must neither fetch nor
@@ -216,7 +221,7 @@ seed_fixtures() {
 	# everything else still evaluated: 8 standard artifacts + the fail2ban
 	# drop-in (renders ok from its seeded cache) + the sysctl config; the
 	# refresh trio is switched off above.
-	echo "$output" | grep -q "check: 11 artifacts compared"
+	echo "$output" | grep -q "check: 13 artifacts compared"
 }
 
 @test "--check writes nothing: live fixtures bit-identical (inode, mtime, mode)" {
